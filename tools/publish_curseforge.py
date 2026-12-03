@@ -85,7 +85,7 @@ def select_artifacts(artifacts, targets):
     return selected
 
 
-def installer_bytes(repo, artifact, filename):
+def artifact_file_bytes(repo, artifact, filename):
     archive = BytesIO(github_bytes(repo, f"actions/artifacts/{artifact['id']}/zip"))
     digest = file_digest(archive, "sha256").hexdigest()
     if artifact.get("digest") != f"sha256:{digest}":
@@ -175,7 +175,7 @@ def build_plan(repo, run_id, version, target, directory):
     plans = []
     for key, row in targets.items():
         path = directory / f"pickupcard-{row['loader']}-{row['minecraft']}-{version[1:]}.jar"
-        path.write_bytes(installer_bytes(repo, selected[key], path.name))
+        path.write_bytes(artifact_file_bytes(repo, selected[key], path.name))
         with path.open("rb") as stream:
             digest = file_digest(stream, "sha256").hexdigest()
         payload = upload_payload(path, key, row, version, commit, changelog)
@@ -269,7 +269,7 @@ def verify_public(plan, record):
     file_id = record["id"]
     if (record["fileName"] != plan.path.name or record["displayName"] != payload["displayName"]
             or record["releaseType"] != 1
-            or not set(payload["gameVersionNames"]).issubset(record["gameVersions"])):
+            or set(record["gameVersions"]) != set(payload["gameVersionNames"])):
         raise ValueError(f"Public CurseForge file {file_id} has different metadata for {plan.path.name}")
     relations = fetch_json(f"{PUBLIC_FILES}/{file_id}/dependencies")["data"]
     required = {entry["id"] for entry in relations if entry["type"] == "RequiredDependency"}
@@ -283,6 +283,16 @@ def verify_public(plan, record):
 
 def file_link(plan, file_id):
     return f"[{plan.path.name}]({PUBLIC_SITE}/minecraft/mc-mods/pickupcard/files/{file_id})"
+
+
+def recover_receipt(repo, version, receipt):
+    name = f"curseforge-submissions-{version}"
+    pages = github_json(repo, f"actions/artifacts?name={name}&per_page=100", "--paginate", "--slurp")
+    artifacts = [item for page in pages for item in page["artifacts"] if not item["expired"]]
+    if artifacts:
+        latest = max(artifacts, key=lambda item: (item["created_at"], item["id"]))
+        receipt.write_bytes(artifact_file_bytes(repo, latest, "curseforge-submissions.json"))
+        report(f"Recovered submission receipt from GitHub artifact {latest['id']}")
 
 
 def publish(plans, token, receipt, wait_seconds=180):
@@ -373,6 +383,7 @@ def main():
                 report(f"- {plan.path.name} ({plan.sha256})")
                 report(f"  {json.dumps(plan.payload, ensure_ascii=False)}")
             if not args.dry_run:
+                recover_receipt(args.repo, args.version, args.receipt)
                 publish(plans, token, args.receipt)
     except (ValueError, OSError, KeyError, BadZipFile, subprocess.CalledProcessError) as error:
         print(f"CurseForge publication failed: {error}", file=sys.stderr)
