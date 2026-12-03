@@ -1,0 +1,77 @@
+name: Publish to CurseForge
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish (e.g. v1.0.0)
+        type: string
+        required: true
+      build_run_id:
+        description: Successful PickupCard Build run ID
+        type: string
+        required: true
+      target:
+        description: all or a single target (e.g. 1.20.1-fabric)
+        type: string
+        default: all
+      resume_run_id:
+        description: Previous publish run ID with a submission receipt
+        type: string
+      dry_run:
+        description: Preview the verified artifacts and metadata
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: curseforge-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Recover a previous submission receipt
+        if: ${{ !inputs.dry_run && (github.run_attempt > 1 || inputs.resume_run_id != '') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: curseforge-submissions
+          path: ${{ runner.temp }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_attempt > 1 && github.run_id || inputs.resume_run_id }}
+      - name: Process verified installation JARs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURSEFORGE_UPLOAD_TOKEN: ${{ !inputs.dry_run && secrets.CURSEFORGE_UPLOAD_TOKEN || '' }}
+          VERSION: ${{ inputs.version }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          TARGET: ${{ inputs.target }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          mode=()
+          if [[ "$DRY_RUN" == true ]]; then
+            mode+=(--dry-run)
+          fi
+          python tools/publish_curseforge.py --repo "$GITHUB_REPOSITORY" --version "$VERSION" \
+            --build-run-id "$BUILD_RUN_ID" --target "$TARGET" \
+            --receipt "$RUNNER_TEMP/curseforge-submissions.json" "${mode[@]}"
+      - name: Save submission receipt
+        if: ${{ always() && !inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: curseforge-submissions
+          path: ${{ runner.temp }}/curseforge-submissions.json
+          if-no-files-found: ignore
+          overwrite: true
