@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -58,7 +58,7 @@ jobs:
             --receipt "$RUNNER_TEMP/curseforge-submissions.json" "${mode[@]}"
       - name: Save submission receipt
         if: ${{ always() && !inputs.dry_run }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: curseforge-submissions-${{ inputs.version }}
           path: ${{ runner.temp }}/curseforge-submissions.json
